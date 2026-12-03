@@ -1,4 +1,4 @@
-# Gitleaks config for CI and local scans: the default rules, minus three files of made-up test data.
+# Gitleaks config for CI and local scans: the default rules, minus four files of made-up test data.
 [extend]
 useDefault = true
 
@@ -7,6 +7,7 @@ description = "Dummy SCRAM test vector, placeholder vault keys and the mock serv
 paths = [
   '''(^|/)app/src/test/kotlin/com/arceusvault/keel/core/network/ScramTest\.kt$''',
   '''(^|/)app/src/test/kotlin/com/arceusvault/keel/core/security/VaultTest\.kt$''',
+  '''(^|/)app/src/test/kotlin/com/arceusvault/keel/data/ConnectorTest\.kt$''',
   '''(^|/)tools/mock-truenas/mock_truenas\.py$''',
 ]
 
