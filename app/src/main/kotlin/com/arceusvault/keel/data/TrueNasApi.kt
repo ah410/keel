@@ -30,7 +30,7 @@ import kotlinx.serialization.json.putJsonObject
  * Typed TrueNAS calls. Reads need the matching *_READ role (READONLY_ADMIN covers all of them);
  * every write is listed in [Action] with the role it needs. Long-running writes go through [jobs].
  */
-class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTracker) {
+class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTracker, val level: ApiLevel = ApiLevel.MODERN) {
 
     // ---- System ----
 
@@ -116,7 +116,7 @@ class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTrack
     }
 
     /** Pool scrub/resilver progress pushed by the server. */
-    fun poolScans(): Flow<Pair<String, PoolScan>> = rpc.subscribe("pool.scan").mapNotNull { e ->
+    fun poolScans(): Flow<Pair<String, PoolScan>> = rpc.subscribe(if (level == ApiLevel.V25_10) "zfs.pool.scan" else "pool.scan").mapNotNull { e ->
         val f = e.fields ?: return@mapNotNull null
         val name = (f["name"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
         val scan = (f["scan"] as? JsonObject)?.let { json.decodeFromJsonElement(PoolScan.serializer(), it) } ?: return@mapNotNull null
@@ -141,7 +141,8 @@ class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTrack
         timeoutMs = 60_000,
     )
 
-    suspend fun snapshots(dataset: String?, recursive: Boolean = false): List<Snapshot> = call(
+    suspend fun snapshots(dataset: String?, recursive: Boolean = false): List<Snapshot> =
+        if (level == ApiLevel.V25_10) snapshots25(dataset, recursive) else call(
         "zfs.resource.snapshot.query",
         ListSerializer(Snapshot.serializer()),
         params {
@@ -150,6 +151,22 @@ class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTrack
                 put("recursive", recursive)
                 putJsonArray("properties") { add("used"); add("referenced"); add("creation") }
                 put("get_holds", true)
+            }
+        },
+        timeoutMs = 60_000,
+    ).sortedByDescending { it.createtxg }
+
+    /** 25.10 has no zfs.resource.snapshot; pool.snapshot returns the same names with string properties. */
+    private suspend fun snapshots25(dataset: String?, recursive: Boolean): List<Snapshot> = call(
+        "pool.snapshot.query",
+        ListSerializer(Snapshot.serializer()),
+        params {
+            add(snapshotFilters25(dataset, recursive))
+            addJsonObject {
+                putJsonObject("extra") {
+                    putJsonArray("properties") { add("used"); add("referenced"); add("creation") }
+                    put("holds", true)
+                }
             }
         },
         timeoutMs = 60_000,
@@ -298,13 +315,19 @@ class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTrack
         params = selectOnly("id", "name", "description", "vcpus", "cores", "threads", "memory", "autostart", "bootloader", "status"),
     )
 
-    suspend fun containers(): List<LxcContainer> = call(
+    suspend fun containers(): List<LxcContainer> = if (level == ApiLevel.V25_10) {
+        // 25.10 runs containers on Incus; virt.instance also lists VMs, so keep only containers.
+        call(
+            "virt.instance.query", ListSerializer(VirtInstance25.serializer()),
+            params { addJsonArray { addJsonArray { add("type"); add("="); add("CONTAINER") } } },
+        ).map { it.toContainer() }
+    } else call(
         "container.query", ListSerializer(LxcContainer.serializer()),
         selectOnly("id", "name", "description", "autostart", "dataset", "status"),
     )
 
     fun containerMetrics(): Flow<Map<String, ContainerMetrics>> =
-        rpc.subscribe("container.metrics").map { ContainerMetrics.parseAll(it.fields) }
+        rpc.subscribe(if (level == ApiLevel.V25_10) "virt.instance.metrics" else "container.metrics").map { ContainerMetrics.parseAll(it.fields) }
 
     // ---- Writes ----
 
@@ -344,5 +367,19 @@ class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTrack
         }
 
         fun obj(block: JsonObjectBuilder.() -> Unit): JsonObject = buildJsonObject(block)
+    }
+}
+
+/** pool.snapshot.query filters (TrueNAS 25.10) for one dataset, optionally with its children. */
+internal fun snapshotFilters25(dataset: String?, recursive: Boolean): JsonArray = buildJsonArray {
+    if (dataset == null) return@buildJsonArray
+    val exact = buildJsonArray { add("dataset"); add("="); add(dataset) }
+    if (!recursive) {
+        add(exact)
+    } else {
+        addJsonArray {
+            add("OR")
+            addJsonArray { add(exact); addJsonArray { add("dataset"); add("^"); add("$dataset/") } }
+        }
     }
 }

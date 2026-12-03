@@ -18,16 +18,19 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Everything secret the app persists. Only the SCRAM-derived keys are stored, never the raw API key:
- * they can complete a SCRAM login but cannot be used for the plaintext API key mechanism.
+ * Everything secret the app persists for one server. On TrueNAS 26+ only the SCRAM-derived keys are
+ * stored, never the raw API key: they can complete a SCRAM login but not the plaintext key mechanism.
+ * TrueNAS 25.10 has no SCRAM, so for those servers [apiKey] holds the raw key and the SCRAM fields are
+ * empty. Never both: the raw key is dropped the first time the server offers SCRAM.
  */
 @Serializable
 data class VaultContents(
     val profile: ServerProfile,
-    val scramSalt: String,
-    val scramIterations: Int,
-    val clientKey: String,
-    val serverKey: String,
+    val scramSalt: String = "",
+    val scramIterations: Int = 0,
+    val clientKey: String = "",
+    val serverKey: String = "",
+    val apiKey: String? = null,
 )
 
 /** Every server the app knows, encrypted together so one unlock opens them all. */

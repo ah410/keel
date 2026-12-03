@@ -1,4 +1,4 @@
-<p>Keel is a mobile client for TrueNAS Community Edition (SCALE). Check your server's health, manage apps, run backups and handle alerts from your phone, without exposing anything to the internet.</p>
+<p>Keel is a mobile client for TrueNAS Community Edition (SCALE) 25.10 or later. Check your server's health, manage apps, run backups and handle alerts from your phone, without exposing anything to the internet.</p>
 
 <p><b>What it does</b></p>
 <ul>

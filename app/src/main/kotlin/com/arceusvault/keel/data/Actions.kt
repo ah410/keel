@@ -142,24 +142,30 @@ object Actions {
     )
 
     // Storage and data protection
-    fun snapshotCreate(dataset: String, name: String, recursive: Boolean) = Action(
-        "Snapshot $dataset", "zfs.resource.snapshot.create",
+    // TrueNAS 25.10 has pool.snapshot.* instead of zfs.resource.snapshot.*; ids there are the full name.
+    fun snapshotCreate(dataset: String, name: String, recursive: Boolean, level: ApiLevel = ApiLevel.MODERN) = Action(
+        "Snapshot $dataset", if (level == ApiLevel.V25_10) "pool.snapshot.create" else "zfs.resource.snapshot.create",
         params {
             addJsonObject { put("dataset", dataset); put("name", name); put("recursive", recursive) }
         },
         listOf("SNAPSHOT_WRITE"), Tier.BENIGN, done = "Created $dataset@$name",
     )
 
-    fun snapshotDestroy(snapshot: String) = Action(
-        "Delete snapshot", "zfs.resource.snapshot.destroy", params { addJsonObject { put("path", snapshot) } },
+    fun snapshotDestroy(snapshot: String, level: ApiLevel = ApiLevel.MODERN) = Action(
+        "Delete snapshot",
+        if (level == ApiLevel.V25_10) "pool.snapshot.delete" else "zfs.resource.snapshot.destroy",
+        if (level == ApiLevel.V25_10) params { add(snapshot) } else params { addJsonObject { put("path", snapshot) } },
         listOf("SNAPSHOT_DELETE"), Tier.DESTRUCTIVE,
         explanation = "$snapshot will be permanently deleted. Files that only exist in this snapshot can't be recovered.",
         confirmLabel = "Delete", done = "Snapshot deleted",
     )
 
     // Rolling back throws away everything written since; that's worse than deleting one snapshot.
-    fun snapshotRollback(snapshot: String) = Action(
-        "Roll back dataset", "zfs.resource.snapshot.rollback", params { addJsonObject { put("path", snapshot) } },
+    // On 25.10 the server also wants POOL_WRITE; it says so itself if the key lacks it.
+    fun snapshotRollback(snapshot: String, level: ApiLevel = ApiLevel.MODERN) = Action(
+        "Roll back dataset",
+        if (level == ApiLevel.V25_10) "pool.snapshot.rollback" else "zfs.resource.snapshot.rollback",
+        if (level == ApiLevel.V25_10) params { add(snapshot); addJsonObject { } } else params { addJsonObject { put("path", snapshot) } },
         listOf("SNAPSHOT_WRITE"), Tier.CRITICAL,
         explanation = "${snapshot.substringBefore('@')} will be reverted to ${snapshot.substringAfter('@')}. " +
             "Everything written to it since then is permanently lost.",
@@ -300,12 +306,21 @@ object Actions {
         confirmLabel = "Power off", done = "$name powered off",
     )
 
-    fun containerStart(id: Long, name: String) = Action(
+    // TrueNAS 25.10 has no container.*; its containers are virt.instance, addressed by name, and both calls are jobs.
+    fun containerStart(id: Long, name: String, level: ApiLevel = ApiLevel.MODERN) = if (level == ApiLevel.V25_10) Action(
+        "Start $name", "virt.instance.start", params { add(name) }, listOf("VIRT_INSTANCE_WRITE"), Tier.DISRUPTIVE,
+        isJob = true, confirmLabel = "Start", done = "$name started",
+    ) else Action(
         "Start $name", "container.start", params { add(id) }, listOf("CONTAINER_WRITE"), Tier.DISRUPTIVE,
         confirmLabel = "Start", done = "$name started",
     )
 
-    fun containerStop(id: Long, name: String) = Action(
+    // On 25.10 Incus kills at once when forced, so ask for a clean shutdown with 30 seconds to finish.
+    // Unlike 26+'s force_after_timeout it fails rather than forcing if the container doesn't stop in time.
+    fun containerStop(id: Long, name: String, level: ApiLevel = ApiLevel.MODERN) = if (level == ApiLevel.V25_10) Action(
+        "Stop $name", "virt.instance.stop", params { add(name); addJsonObject { put("timeout", 30); put("force", false) } },
+        listOf("VIRT_INSTANCE_WRITE"), Tier.DISRUPTIVE, isJob = true, confirmLabel = "Stop", done = "$name stopped",
+    ) else Action(
         "Stop $name", "container.stop", params { add(id); addJsonObject { put("force_after_timeout", true) } },
         listOf("CONTAINER_WRITE"), Tier.DISRUPTIVE, isJob = true, confirmLabel = "Stop", done = "$name stopped",
     )
