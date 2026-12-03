@@ -3,6 +3,7 @@ package com.arceusvault.keel.data
 import com.arceusvault.keel.core.network.JsonRpcClient
 import com.arceusvault.keel.core.network.RpcChannel
 import com.arceusvault.keel.core.network.RawApiKey
+import com.arceusvault.keel.core.network.RpcException
 import com.arceusvault.keel.core.network.Scram
 import com.arceusvault.keel.core.network.trustedHttp
 import com.arceusvault.keel.domain.CertTrust
@@ -21,15 +22,41 @@ import kotlinx.serialization.json.put
 
 class LoginException(message: String) : Exception(message)
 
-/** Key material for SCRAM: the raw key on first setup, the stored derived keys afterwards. */
+/** What the phone holds to log in with. */
 sealed interface KeyMaterial {
+    /** The key the user just pasted. The caller wipes it after login. */
     class Raw(val key: RawApiKey) : KeyMaterial
+
+    /** Stored SCRAM keys (TrueNAS 26+). */
     class Derived(val keys: Scram.DerivedKeys) : KeyMaterial
+
+    /** A stored `id-secret` key, kept only for servers without SCRAM (TrueNAS 25.10). */
+    class Plain(val key: String) : KeyMaterial
 }
 
-class LoginResult(val rpc: JsonRpcClient, val keys: Scram.DerivedKeys, val roles: Roles, val user: JsonObject?) {
+/** What a successful login says should be stored for next time. */
+sealed interface StoredSecret {
+    class Derived(val keys: Scram.DerivedKeys) : StoredSecret
+    class Plain(val key: String) : StoredSecret
+}
+
+class LoginResult(
+    val rpc: JsonRpcClient,
+    val secret: StoredSecret,
+    val roles: Roles,
+    val user: JsonObject?,
+    val level: ApiLevel,
+    /**
+     * A stored plain key just logged in with SCRAM because the server was upgraded. The caller must
+     * replace the stored key with [secret] before using the session, so the raw key doesn't stay on disk.
+     */
+    val upgraded: Boolean = false,
+) {
     val fullAdmin: Boolean get() = roles.fullAdmin
 }
+
+/** The parts of a login that don't depend on a real socket, so they can be tested against [FakeRpc]. */
+internal class Auth(val secret: StoredSecret, val user: JsonObject?, val level: ApiLevel, val upgraded: Boolean)
 
 class Connector(private val json: Json) {
 
@@ -40,24 +67,79 @@ class Connector(private val json: Json) {
 
     suspend fun login(rpc: JsonRpcClient, username: String, apiKeyId: Long, material: KeyMaterial): LoginResult {
         try {
-            val session = Scram.start(username, apiKeyId)
-            val first = loginEx("CLIENT_FIRST_MESSAGE", session.clientFirst, rpc)
-            val serverFirst = Scram.parseServerFirst(session, first.rfc())
-            val keys = when (material) {
-                is KeyMaterial.Derived -> material.keys
-                is KeyMaterial.Raw -> withContext(Dispatchers.Default) {
-                    Scram.deriveKeys(material.key.secret, serverFirst.salt, serverFirst.iterations)
-                }
-            }
-            val clientFinal = Scram.clientFinal(session, serverFirst, keys)
-            val final = loginEx("CLIENT_FINAL_MESSAGE", clientFinal.message, rpc)
-            Scram.verifyServerFinal(clientFinal, final.rfc())
-            val user = final["user_info"] as? JsonObject
-            return LoginResult(rpc, keys, Roles(rolesOf(user), roleIncludes(rpc)), user)
+            val auth = authenticate(rpc, username, apiKeyId, material)
+            return LoginResult(rpc, auth.secret, Roles(rolesOf(auth.user), roleIncludes(rpc)), auth.user, auth.level, auth.upgraded)
         } catch (e: Throwable) {
             rpc.close()
             throw if (e is Scram.ScramException) LoginException(e.message ?: "Login failed") else e
         }
+    }
+
+    /**
+     * SCRAM whenever the server offers it (TrueNAS 26+): the key never crosses the wire. TrueNAS 25.10
+     * only has API_KEY_PLAIN, which sends the key inside the TLS connection; Keel never uses plain ws.
+     */
+    internal suspend fun authenticate(rpc: RpcChannel, username: String, apiKeyId: Long, material: KeyMaterial): Auth {
+        val mechanisms = mechanisms(rpc)
+        // An empty list means the question failed; SCRAM is then the safe attempt, as before 25.10 support.
+        if ("SCRAM" in mechanisms || mechanisms.isEmpty()) {
+            val (keys, user) = scram(rpc, username, apiKeyId, material)
+            return Auth(StoredSecret.Derived(keys), user, ApiLevel.MODERN, upgraded = material is KeyMaterial.Plain)
+        }
+        if ("API_KEY_PLAIN" !in mechanisms) throw LoginException(TOO_OLD)
+        val key = when (material) {
+            is KeyMaterial.Raw -> "${material.key.id}-${String(material.key.secret)}"
+            is KeyMaterial.Plain -> material.key
+            // Only stored for servers that had SCRAM; this one doesn't, so it was downgraded.
+            is KeyMaterial.Derived -> throw LoginException("This server no longer supports SCRAM login. Remove it and add it again.")
+        }
+        val resp = loginEx(
+            rpc, "SUCCESS",
+            buildJsonObject {
+                put("mechanism", "API_KEY_PLAIN")
+                put("username", username)
+                put("api_key", key)
+            },
+        )
+        val version = runCatching { (rpc.call("system.version_short") as? JsonPrimitive)?.contentOrNull }
+            .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else null }
+        val level = ApiLevel.of(version) ?: throw LoginException("$TOO_OLD This server runs $version.")
+        return Auth(StoredSecret.Plain(key), resp["user_info"] as? JsonObject, level, upgraded = false)
+    }
+
+    private suspend fun scram(rpc: RpcChannel, username: String, apiKeyId: Long, material: KeyMaterial): Pair<Scram.DerivedKeys, JsonObject?> {
+        val session = Scram.start(username, apiKeyId)
+        val first = loginEx(rpc, "SCRAM_RESPONSE", scramData("CLIENT_FIRST_MESSAGE", session.clientFirst))
+        val serverFirst = Scram.parseServerFirst(session, first.rfc())
+        val keys = when (material) {
+            is KeyMaterial.Derived -> material.keys
+            is KeyMaterial.Raw -> derive(material.key, serverFirst)
+            is KeyMaterial.Plain -> {
+                val raw = RawApiKey.parse(material.key) ?: throw LoginException("The stored API key is damaged. Remove the server and add it again.")
+                try { derive(raw, serverFirst) } finally { raw.wipe() }
+            }
+        }
+        val clientFinal = Scram.clientFinal(session, serverFirst, keys)
+        val final = loginEx(rpc, "SCRAM_RESPONSE", scramData("CLIENT_FINAL_MESSAGE", clientFinal.message))
+        Scram.verifyServerFinal(clientFinal, final.rfc())
+        return keys to final["user_info"] as? JsonObject
+    }
+
+    private suspend fun derive(key: RawApiKey, serverFirst: Scram.ServerFirst) = withContext(Dispatchers.Default) {
+        Scram.deriveKeys(key.secret, serverFirst.salt, serverFirst.iterations)
+    }
+
+    private fun scramData(type: String, rfc: String) = buildJsonObject {
+        put("mechanism", "SCRAM")
+        put("scram_type", type)
+        put("rfc_str", rfc)
+    }
+
+    /** Login mechanisms the server accepts. Needs no login. Empty if the server won't say. */
+    internal suspend fun mechanisms(rpc: RpcChannel): Set<String> = try {
+        (rpc.call("auth.mechanism_choices") as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
+    } catch (e: RpcException) {
+        emptySet()
     }
 
     /** The server's role inheritance table. Any session may read it; on failure only granted roles count. */
@@ -73,18 +155,16 @@ class Connector(private val json: Json) {
         }.toMap()
     }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else emptyMap() }
 
-    private suspend fun loginEx(type: String, rfc: String, rpc: JsonRpcClient): JsonObject {
-        val params = buildJsonArray {
-            add(buildJsonObject {
-                put("mechanism", "SCRAM")
-                put("scram_type", type)
-                put("rfc_str", rfc)
-            })
-        }
-        val resp = rpc.call("auth.login_ex", params, timeoutMs = 60_000) as? JsonObject
-            ?: throw LoginException("Unexpected login response")
+    private suspend fun loginEx(rpc: RpcChannel, expected: String, data: JsonObject): JsonObject {
+        val resp = try {
+            rpc.call("auth.login_ex", buildJsonArray { add(data) }, timeoutMs = 60_000) as? JsonObject
+        } catch (e: RpcException) {
+            // A server without the mechanism fails validation on login_data's mechanism field.
+            if ("login_data" in e.reason && "mechanism" in e.reason) throw LoginException(TOO_OLD)
+            throw e
+        } ?: throw LoginException("Unexpected login response")
         when (val t = resp["response_type"]?.jsonPrimitive?.contentOrNull) {
-            "SCRAM_RESPONSE" -> return resp
+            expected -> return resp
             "AUTH_ERR" -> throw LoginException("Login rejected. Check the username and that the API key is valid and not revoked.")
             "EXPIRED" -> throw LoginException("This API key has expired. Create a new one in TrueNAS.")
             "DENIED" -> throw LoginException("Login denied by the server's security policy.")
@@ -98,6 +178,8 @@ class Connector(private val json: Json) {
         ?: throw LoginException("Login response missing SCRAM data")
 
     companion object {
+        const val TOO_OLD = "Keel needs TrueNAS 25.10 or later."
+
         // privilege.roles lists role names, as a list or a {"$set": [...]} wrapper on some versions.
         fun rolesOf(userInfo: JsonObject?): List<String> {
             val raw = (userInfo?.get("privilege") as? JsonObject)?.get("roles")

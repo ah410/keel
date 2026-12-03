@@ -136,7 +136,7 @@ class SetupViewModel(private val c: AppContainer, val adding: Boolean = false) :
         viewModelScope.launch {
             if (!auth.authenticate("Save server credentials")) return@launch
             try {
-                val (servers, index) = withServer(c.session.storedServers(), vaultContents(prof, result.keys))
+                val (servers, index) = withServer(c.session.storedServers(), vaultContents(prof, result.secret))
                 val data = VaultData(servers)
                 c.vault.write(data)
                 login = null

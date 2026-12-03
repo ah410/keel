@@ -57,7 +57,11 @@ data class Snapshot(
     val properties: JsonObject? = null,
 ) {
     private fun prop(k: String) = (properties?.get(k) as? JsonObject)
-    private fun propLong(k: String) = prop(k)?.let { (it["value"] as? JsonPrimitive)?.longOrNull ?: (it["raw"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() }
+    // 26+ sends a numeric value; 25.10's value is humanized ("1.2G"), with the number in rawvalue.
+    private fun propLong(k: String) = prop(k)?.let { p ->
+        (p["value"] as? JsonPrimitive)?.longOrNull
+            ?: listOf("raw", "rawvalue").firstNotNullOfOrNull { (p[it] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() }
+    }
 
     val used: Long? get() = propLong("used")
     val referenced: Long? get() = propLong("referenced")

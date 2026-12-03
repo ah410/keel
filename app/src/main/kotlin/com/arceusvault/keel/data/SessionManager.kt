@@ -115,7 +115,8 @@ class SessionManager(
                 _state.value = State.Connecting(c.profile, attempt)
                 try {
                     val client = connector.open(c.profile.url, c.profile.trust, c.profile.mode)
-                    val result = connector.login(client, c.profile.username, c.profile.apiKeyId, KeyMaterial.Derived(c.derivedKeys()))
+                    val result = connector.login(client, c.profile.username, c.profile.apiKeyId, c.keyMaterial())
+                    if (result.upgraded && !replaceStoredKey(c, result)) return@launch
                     attach(c.profile, result)
                     return@launch
                 } catch (e: Throwable) {
@@ -148,10 +149,32 @@ class SessionManager(
         // Job watchers and other per-connection work die with the connection.
         val conn = CoroutineScope(SupervisorJob(scope.coroutineContext[Job]) + Dispatchers.Main.immediate)
         connectionScope = conn
-        _state.value = State.Connected(profile, TrueNasApi(result.rpc, json, JobTracker(result.rpc, conn)), result.roles)
+        _state.value = State.Connected(profile, TrueNasApi(result.rpc, json, JobTracker(result.rpc, conn), result.level), result.roles)
         job = scope.launch {
             result.rpc.state.first { it == JsonRpcClient.State.CLOSED }
             if (_state.value is State.Connected && data != null) connect()
+        }
+    }
+
+    /**
+     * The server now offers SCRAM, so swap the stored raw key for derived keys before the session is
+     * used. Writing needs the vault key, which only works shortly after an unlock. If the write fails,
+     * lock: the next unlock reconnects straight away and finishes the swap, and no session runs while
+     * the raw key is still on disk.
+     */
+    private fun replaceStoredKey(c: VaultContents, result: LoginResult): Boolean {
+        val d = data
+        val index = d?.servers?.indexOfFirst { it === c } ?: -1
+        return try {
+            check(d != null && index >= 0) { "Server list changed during login" }
+            val next = VaultData(d.servers.toMutableList().also { it[index] = upgradedEntry(c, result.secret) })
+            vault.write(next)
+            setData(next)
+            true
+        } catch (e: Exception) {
+            result.rpc.close()
+            lock()
+            false
         }
     }
 
@@ -219,11 +242,6 @@ class SessionManager(
         _servers.value = d.servers.map { it.profile }
     }
 
-    private fun VaultContents.derivedKeys() = Scram.DerivedKeys(
-        scramSalt, scramIterations,
-        Base64.getDecoder().decode(clientKey), Base64.getDecoder().decode(serverKey),
-    )
-
     private fun isTransient(e: Throwable) =
         e is IOException && e !is PublicAddressException ||
             e is ConnectionClosedException ||
@@ -241,12 +259,27 @@ class SessionManager(
     }
 }
 
-fun vaultContents(profile: ServerProfile, keys: Scram.DerivedKeys) = VaultContents(
-    profile = profile,
-    scramSalt = keys.salt,
-    scramIterations = keys.iterations,
-    clientKey = Base64.getEncoder().encodeToString(keys.clientKey),
-    serverKey = Base64.getEncoder().encodeToString(keys.serverKey),
+/** The entry to store after a login. Holds derived keys or the raw key, never both. */
+fun vaultContents(profile: ServerProfile, secret: StoredSecret) = when (secret) {
+    is StoredSecret.Derived -> VaultContents(
+        profile = profile,
+        scramSalt = secret.keys.salt,
+        scramIterations = secret.keys.iterations,
+        clientKey = Base64.getEncoder().encodeToString(secret.keys.clientKey),
+        serverKey = Base64.getEncoder().encodeToString(secret.keys.serverKey),
+    )
+    is StoredSecret.Plain -> VaultContents(profile = profile, apiKey = secret.key)
+}
+
+/** [entry] after its server moved to SCRAM: derived keys in, raw key out. */
+fun upgradedEntry(entry: VaultContents, secret: StoredSecret): VaultContents {
+    require(secret is StoredSecret.Derived) { "An upgrade must store derived keys" }
+    return vaultContents(entry.profile, secret)
+}
+
+/** How to log in with a stored entry. */
+fun VaultContents.keyMaterial(): KeyMaterial = apiKey?.let { KeyMaterial.Plain(it) } ?: KeyMaterial.Derived(
+    Scram.DerivedKeys(scramSalt, scramIterations, Base64.getDecoder().decode(clientKey), Base64.getDecoder().decode(serverKey)),
 )
 
 /** Adds or replaces (same address, user and key id) [entry]; returns the new list and its index. */

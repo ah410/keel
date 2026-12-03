@@ -35,7 +35,7 @@ import com.arceusvault.keel.ui.components.rememberRefresher
 import com.arceusvault.keel.ui.components.rememberRunning
 import com.arceusvault.keel.ui.components.statusColor
 
-/** LXC containers (TrueNAS 25.10+ "Containers"); Docker apps live under Apps. */
+/** LXC containers (TrueNAS "Containers": container.* on 26+, virt.instance on 25.10); Docker apps live under Apps. */
 @Composable
 fun ContainersScreen(padding: PaddingValues) {
     val api = LocalServer.current.api
@@ -54,7 +54,7 @@ fun ContainersScreen(padding: PaddingValues) {
             return@LoadableContent
         }
         LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(list.sortedBy { it.name }, key = { it.id }) { c ->
+            items(list.sortedBy { it.name }, key = { it.name }) { c ->
                 ContainerCard(c, metrics[c.name] ?: metrics[c.id.toString()], refresher::refresh)
             }
         }
@@ -67,7 +67,7 @@ private fun ContainerCard(c: LxcContainer, m: ContainerMetrics?, onChanged: () -
     val actions = LocalActions.current
     val running = rememberRunning(server)
     val on = c.state == "RUNNING"
-    val action = if (on) Actions.containerStop(c.id, c.name) else Actions.containerStart(c.id, c.name)
+    val action = if (on) Actions.containerStop(c.id, c.name, server.api.level) else Actions.containerStart(c.id, c.name, server.api.level)
     TnCard(title = c.name, subtitle = c.description.ifBlank { null }, actions = { Pill(c.state, statusColor(c.state)) }) {
         if (on && m != null) {
             m.cpuPercent?.let { KeyValue("CPU", formatPercent(it)) }

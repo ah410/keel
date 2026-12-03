@@ -203,6 +203,20 @@ data class LxcContainer(
     val state: String get() = (status?.get("state") as? JsonPrimitive)?.contentOrNull ?: "UNKNOWN"
 }
 
+/** A TrueNAS 25.10 `virt.instance` entry (Incus). Its id is the instance name. */
+@Serializable
+data class VirtInstance25(
+    val name: String,
+    val type: String = "CONTAINER",
+    val status: String = "UNKNOWN",
+    val autostart: Boolean = false,
+) {
+    fun toContainer() = LxcContainer(
+        id = 0, name = name, autostart = autostart,
+        status = JsonObject(mapOf("state" to JsonPrimitive(status))),
+    )
+}
+
 /** container.metrics fields keyed by container name or id; the schema leaves the values untyped. */
 data class ContainerMetrics(val cpuPercent: Double?, val memory: Long?) {
     companion object {

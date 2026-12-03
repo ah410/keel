@@ -29,7 +29,7 @@
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" alt="Editing an app's settings" width="200" />
 </p>
 
-Keel is a native Android app for TrueNAS Community Edition (SCALE), built and tested against 26.0. It talks to your
+Keel is a native Android app for TrueNAS Community Edition (SCALE) 25.10 or later. It talks to your
 server's own JSON-RPC API, needs nothing installed on the NAS, and makes no network connections
 other than to your server. There are no analytics, ads, crash reporters or Google Play services.
 
@@ -74,10 +74,19 @@ and toggled, and you can keep several servers and switch between them.
 
 ## How it protects your server
 
-Your API key never leaves the phone. Login uses SCRAM-SHA-512, so the key isn't sent over the
-wire and the server has to prove it holds the key too before the app trusts the session. After
-the first login the app throws the raw key away and keeps only the derived SCRAM keys, which can't
-be used with TrueNAS's plaintext key login. Those keys sit in a file encrypted with an AES-256-GCM
+On TrueNAS 26 and later your API key never leaves the phone. Login uses SCRAM-SHA-512, so the key
+isn't sent over the wire and the server has to prove it holds the key too before the app trusts the
+session. After the first login the app throws the raw key away and keeps only the derived SCRAM keys,
+which can't be used with TrueNAS's plaintext key login.
+
+TrueNAS 25.10 has no SCRAM, so there Keel logs in the way TrueNAS's own clients do on that release:
+it sends the key inside the TLS connection (always `wss://`, with the pinned certificate checked),
+and it has to keep the raw key to log in again. The first time that server offers SCRAM, after you
+upgrade it, Keel switches to SCRAM, stores the derived keys and deletes the raw key. If it can't
+write the change, it locks instead of using the connection, and finishes the swap when you next
+unlock.
+
+Whichever form it takes, the stored key sits in a file encrypted with an AES-256-GCM
 key in the Android Keystore (StrongBox when the phone has a secure element), and that Keystore key
 only works for 30 seconds after you unlock with a strong biometric or your device PIN. Nothing
 about a logged-in session survives the app locking, being killed, or the phone restarting.
