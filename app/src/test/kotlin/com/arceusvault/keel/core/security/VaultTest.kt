@@ -29,6 +29,25 @@ class VaultTest {
     )
 
     @Test
+    fun `entries written before 25_10 support still open`() {
+        val old = """{"profile":{"host":"nas","port":443,"mode":"SECURE","trust":{"type":"com.arceusvault.keel.domain.CertTrust.CaVerified"},""" +
+            """"username":"truenas_admin","apiKeyId":7},"scramSalt":"c2FsdA==","scramIterations":500000,"clientKey":"Y2xpZW50","serverKey":"c2VydmVy"}"""
+        val c = json.decodeFromString(VaultContents.serializer(), old)
+        assertNull(c.apiKey)
+        assertEquals(500_000, c.scramIterations)
+    }
+
+    @Test
+    fun `stored plain key is encrypted too`() {
+        val file = tmp.root.resolve("vault.bin")
+        val plain = VaultContents(contents.profile, apiKey = "7-aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1eF3hJ5kL7nP9rS1uV3xY5zA7cE9gI1kM3o")
+        val vault = Vault.single(file, { key }, json)
+        vault.write(plain)
+        assertFalse(file.readText().contains("aB3dE5gH7jK9"))
+        assertEquals(plain, vault.read())
+    }
+
+    @Test
     fun `round trip`() {
         val vault = Vault.single(tmp.root.resolve("vault.bin"), { key }, json)
         assertNull(vault.read())

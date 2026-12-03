@@ -18,17 +18,14 @@ import androidx.core.content.edit
 import com.arceusvault.keel.MainActivity
 import com.arceusvault.keel.R
 import com.arceusvault.keel.core.network.RawApiKey
-import com.arceusvault.keel.core.network.Scram
 import com.arceusvault.keel.core.security.KeystoreKeyProvider
 import com.arceusvault.keel.core.security.Vault
-import com.arceusvault.keel.core.security.VaultContents
 import com.arceusvault.keel.domain.ServerProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -95,14 +92,7 @@ class AlertWatch(private val context: Context, private val json: Json, private v
             if (result.roles.granted.isEmpty()) throw LoginException("This key has no roles, so it can't read alerts. Give its privilege ALERT_LIST_READ.")
             // Alerts that exist now are already visible in the app; only new ones should notify.
             val current = json.decodeFromJsonElement(ListSerializer(Alert.serializer()), result.rpc.call("alert.list"))
-            vault.write(
-                VaultContents(
-                    profile.copy(username = username, apiKeyId = raw.id),
-                    result.keys.salt, result.keys.iterations,
-                    Base64.getEncoder().encodeToString(result.keys.clientKey),
-                    Base64.getEncoder().encodeToString(result.keys.serverKey),
-                ),
-            )
+            vault.write(vaultContents(profile.copy(username = username, apiKeyId = raw.id), result.secret))
             prefs.edit { putStringSet(KEY_SEEN, current.map { it.uuid }.toSet()); remove(KEY_ERROR) }
             schedule()
         } catch (e: Exception) {
@@ -151,11 +141,11 @@ class AlertWatch(private val context: Context, private val json: Json, private v
         val c = vault.read() ?: return 0
         return try {
             val rpc = connector.open(c.profile.url, c.profile.trust, c.profile.mode)
-            val keys = Scram.DerivedKeys(
-                c.scramSalt, c.scramIterations, Base64.getDecoder().decode(c.clientKey), Base64.getDecoder().decode(c.serverKey),
-            )
-            val result = connector.login(rpc, c.profile.username, c.profile.apiKeyId, KeyMaterial.Derived(keys))
+            val result = connector.login(rpc, c.profile.username, c.profile.apiKeyId, c.keyMaterial())
             val alerts = try {
+                // The server moved to SCRAM: drop the stored raw key before doing anything else.
+                // This vault's key needs no unlock, so a failed write is a real error and stops the check.
+                if (result.upgraded) vault.write(upgradedEntry(c, result.secret))
                 json.decodeFromJsonElement(ListSerializer(Alert.serializer()), result.rpc.call("alert.list"))
             } finally {
                 result.rpc.close()

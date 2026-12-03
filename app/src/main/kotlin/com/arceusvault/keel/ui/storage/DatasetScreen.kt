@@ -57,7 +57,7 @@ fun DatasetScreen(name: String, padding: PaddingValues) {
     }
     var creating by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Snapshot?>(null) }
-    val canCreate = actions.can(Actions.snapshotCreate(name, "x", false))
+    val canCreate = actions.can(Actions.snapshotCreate(name, "x", false, api.level))
 
     LoadableContent(data) { d ->
         LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -118,9 +118,10 @@ private fun DatasetInfo(ds: Dataset) {
 
 @Composable
 private fun SnapshotDialog(snap: Snapshot, latest: Boolean, onDismiss: () -> Unit, onChanged: () -> Unit) {
+    val level = LocalServer.current.api.level
     val actions = LocalActions.current
-    val destroy = Actions.snapshotDestroy(snap.name)
-    val rollback = Actions.snapshotRollback(snap.name)
+    val destroy = Actions.snapshotDestroy(snap.name, level)
+    val rollback = Actions.snapshotRollback(snap.name, level)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(snap.snapshotName.ifBlank { snap.name }) },
@@ -151,6 +152,7 @@ private fun SnapshotDialog(snap: Snapshot, latest: Boolean, onDismiss: () -> Uni
 
 @Composable
 private fun CreateSnapshotDialog(dataset: String, onDismiss: () -> Unit, onCreated: () -> Unit) {
+    val level = LocalServer.current.api.level
     val actions = LocalActions.current
     var name by remember { mutableStateOf("manual-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm"))) }
     var recursive by remember { mutableStateOf(false) }
@@ -176,7 +178,7 @@ private fun CreateSnapshotDialog(dataset: String, onDismiss: () -> Unit, onCreat
             }
         },
         confirmButton = {
-            TextButton(enabled = valid, onClick = { onDismiss(); actions.launch(Actions.snapshotCreate(dataset, name, recursive), onCreated) }) {
+            TextButton(enabled = valid, onClick = { onDismiss(); actions.launch(Actions.snapshotCreate(dataset, name, recursive, level), onCreated) }) {
                 Text("Create")
             }
         },
