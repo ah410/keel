@@ -156,7 +156,9 @@ works, as does a LAN address reached through a subnet router.
 
 ## Building
 
-You need the Android SDK with platform 36 and JDK 17 or newer (Android Studio's bundled JBR works).
+You need the Android SDK with platform 36 and a JDK 25 installed. Gradle runs the build on Java 25
+whatever your default Java is (see `gradle/gradle-daemon-jvm.properties`), and it doesn't download one
+for you; on Arch that's `pacman -S jdk25-openjdk`. Newer JDKs such as 27 currently break the Android build.
 Open the folder in Android Studio and run the `app` configuration, or from a shell:
 
 ```sh

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       # The prebuilt Snyk Gradle images have no Android SDK, so run the CLI on the runner instead.
       - uses: snyk/actions/setup@master
       - name: Snyk Open Source (shipped dependencies)
