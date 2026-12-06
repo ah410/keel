@@ -11,13 +11,14 @@ and `params` is always an array. Errors come back as `error.code` (`-32001` for 
 with the useful detail in `error.data.errname` and `error.data.reason`, for example
 `ENOTAUTHENTICATED`. Server pushes arrive as `collection_update` notifications with no `id`.
 
-`core.ping` and `auth.mechanism_choices` work before login. The test server offered
-`API_KEY_PLAIN`, `TOKEN_PLAIN`, `PASSWORD_PLAIN` and `SCRAM`.
+`core.ping` and `auth.mechanism_choices` work before login on 26.0 and later. The test server
+offered `API_KEY_PLAIN`, `TOKEN_PLAIN`, `PASSWORD_PLAIN` and `SCRAM`. On 25.10,
+`auth.mechanism_choices` fails before login (see TrueNAS 25.10 below).
 
 ## Authentication: SCRAM-SHA-512
 
-The app only uses `SCRAM`, so the API key itself is never sent. Both messages go to `auth.login_ex` on
-the same socket:
+Whenever the server offers `SCRAM` (26.0 and later) the app uses it, so the API key itself is never
+sent. Both messages go to `auth.login_ex` on the same socket:
 
 ```json
 {"mechanism": "SCRAM", "scram_type": "CLIENT_FIRST_MESSAGE", "rfc_str": "n,,n=<user>:<keyId>,r=<nonce>"}
@@ -44,6 +45,34 @@ Details that differ from a textbook RFC 5802 client, all verified against
 
 `app/src/test/.../ScramTest.kt` contains a transcript produced by truenas_scram itself and checks
 the app reproduces it byte for byte.
+
+## TrueNAS 25.10
+
+25.10 has no SCRAM. It offers `API_KEY_PLAIN`, `TOKEN_PLAIN` and `PASSWORD_PLAIN`, so the app logs
+in by sending the raw key to `auth.login_ex` inside the `wss://` connection:
+
+```json
+{"mechanism": "API_KEY_PLAIN", "username": "<user>", "api_key": "<id>-<secret>"}
+```
+
+A successful login returns `response_type: "SUCCESS"` with `user_info`. The app then calls
+`system.version_short` to choose the API level, and refuses anything older than 25.10 with the
+server's version in the message.
+
+`auth.mechanism_choices` is meant to work before login, but on 25.10 it fails: it reads
+`app.authenticated_credentials.may_create_auth_token` while `authenticated_credentials` is still
+`None` (checked on 25.10.8; 26.0 and later check for `None` first). The app treats the failed call
+as an empty list and tries SCRAM. If the server rejects that as an unknown mechanism (a validation
+error on the `mechanism` field of `login_data`), the app retries with `API_KEY_PLAIN` on the same
+socket. When the server did list SCRAM, the app never falls back.
+
+The 25.10 API also differs in these methods, chosen in code by `ApiLevel`:
+
+| 26.0 and later | 25.10 | Notes |
+|---|---|---|
+| `zfs.resource.snapshot.query`, `.create`, `.destroy`, `.rollback` | `pool.snapshot.query`, `.create`, `.delete`, `.rollback` | The 25.10 query takes filters plus `extra.properties` and `extra.holds`. Delete and rollback take the full snapshot name as a positional argument |
+| `pool.scan` subscription | `zfs.pool.scan` subscription | |
+| `container.query`, `.start`, `.stop`, `.metrics` | `virt.instance.query`, `.start`, `.stop`, `.metrics` | 25.10 runs containers on Incus. The query is filtered to `type = CONTAINER` because it also lists VMs. Start and stop take the instance name, run as jobs and need `VIRT_INSTANCE_WRITE` instead of `CONTAINER_WRITE`. Stop sends `{"timeout": 30, "force": false}` |
 
 ## Subscriptions and live data
 

@@ -130,7 +130,8 @@ home screen widget, and the alert check service, which only the system job sched
 
 The main key can't be used in the background, because it only unlocks right after a fingerprint
 or PIN prompt. Notifications therefore use a second API key whose privilege has only the
-`ALERT_LIST_READ` role. That key's derived SCRAM keys are stored in a separate file under a
+`ALERT_LIST_READ` role. That key is stored in a separate file, as derived SCRAM keys on TrueNAS 26
+and later or as the raw key on 25.10, under a
 Keystore key that does not require user authentication, and the app refuses any key that can do
 more than read alerts. If someone extracted it, they could read your alert text and nothing else.
 The phone checks every 15 minutes (Android's minimum) over the same pinned connection. On the lock
