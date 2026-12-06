@@ -1,0 +1,1 @@
+Fixes sign in on TrueNAS 25.10. Keel 1.2.0 showed "Keel needs TrueNAS 25.10 or later" on 25.10 servers due to 25.10 not being able to list its login methods before sign in. Keel now falls back to API key login there. Servers on 26.0 and later keep using SCRAM.
