@@ -15,8 +15,9 @@
 
 <p><b>Built for security</b></p>
 <ul>
-<li>Signs in with SCRAM-SHA-512, so your API key never crosses the network</li>
-<li>Stores only derived keys, encrypted in the Android Keystore behind your fingerprint or PIN</li>
+<li>Signs in with SCRAM-SHA-512, so your API key never crosses the network on TrueNAS 26.0 or later</li>
+<li>Stores only derived keys, encrypted in the Android Keystore behind your fingerprint or PIN on TrueNAS 26.0 or later</li>
+<li>On TrueNAS 25.10 the key is sent over the pinned TLS connection and replaced with derived keys once the server is upgraded</li>
 <li>Pins self-signed certificates and refuses public addresses unless you opt in</li>
 <li>Only shows the actions your API key's roles allow, with stricter confirmation for riskier ones</li>
 <li>No analytics, ads, crash reporting or Google services. It talks only to your server.</li>

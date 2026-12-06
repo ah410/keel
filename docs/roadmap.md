@@ -7,7 +7,8 @@ datasets, snapshots, scrubs, snapshot/replication/cloud sync tasks), alerts with
 background notifications, services, updates, power, reporting, boot environments, network, the
 audit log, VMs, LXC containers, SMB and NFS shares, users, multiple servers and a home screen
 widget. It was built and tested against TrueNAS 26.0, on a real server and on an emulator against
-`tools/mock-truenas`.
+`tools/mock-truenas`. TrueNAS 25.10 has been supported since 1.2.0, and 1.2.1 was checked against a
+25.10.8 test server.
 
 ## What the API offers that Keel doesn't use yet
 

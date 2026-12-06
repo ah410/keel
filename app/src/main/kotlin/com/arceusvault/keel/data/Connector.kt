@@ -20,7 +20,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-class LoginException(message: String) : Exception(message)
+open class LoginException(message: String) : Exception(message)
+
+/** The server doesn't know the login mechanism Keel sent. */
+internal class MechanismUnsupportedException : LoginException(Connector.TOO_OLD)
 
 /** What the phone holds to log in with. */
 sealed interface KeyMaterial {
@@ -83,10 +86,16 @@ class Connector(private val json: Json) {
         val mechanisms = mechanisms(rpc)
         // An empty list means the question failed; SCRAM is then the safe attempt, as before 25.10 support.
         if ("SCRAM" in mechanisms || mechanisms.isEmpty()) {
-            val (keys, user) = scram(rpc, username, apiKeyId, material)
-            return Auth(StoredSecret.Derived(keys), user, ApiLevel.MODERN, upgraded = material is KeyMaterial.Plain)
+            try {
+                val (keys, user) = scram(rpc, username, apiKeyId, material)
+                return Auth(StoredSecret.Derived(keys), user, ApiLevel.MODERN, upgraded = material is KeyMaterial.Plain)
+            } catch (e: MechanismUnsupportedException) {
+                // 25.10's mechanism_choices fails before login, so SCRAM is tried blind; fall back to the plain key.
+                if (mechanisms.isNotEmpty()) throw e
+            }
+        } else if ("API_KEY_PLAIN" !in mechanisms) {
+            throw LoginException(TOO_OLD)
         }
-        if ("API_KEY_PLAIN" !in mechanisms) throw LoginException(TOO_OLD)
         val key = when (material) {
             is KeyMaterial.Raw -> "${material.key.id}-${String(material.key.secret)}"
             is KeyMaterial.Plain -> material.key
@@ -160,7 +169,7 @@ class Connector(private val json: Json) {
             rpc.call("auth.login_ex", buildJsonArray { add(data) }, timeoutMs = 60_000) as? JsonObject
         } catch (e: RpcException) {
             // A server without the mechanism fails validation on login_data's mechanism field.
-            if ("login_data" in e.reason && "mechanism" in e.reason) throw LoginException(TOO_OLD)
+            if ("login_data" in e.reason && "mechanism" in e.reason) throw MechanismUnsupportedException()
             throw e
         } ?: throw LoginException("Unexpected login response")
         when (val t = resp["response_type"]?.jsonPrimitive?.contentOrNull) {
