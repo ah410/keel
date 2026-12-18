@@ -155,6 +155,7 @@ Every write the app can make is defined in `data/Actions.kt` with its role and c
 | `pool.snapshottask.run [id]` | no | SNAPSHOT_TASK_WRITE | confirm |
 | `replication.run [id]`, `cloudsync.sync [id, {"dry_run": false}]` | yes | REPLICATION_TASK_WRITE, CLOUD_SYNC_WRITE | confirm |
 | `pool.scrub.scrub [pool, "START"/"STOP"]` | yes | POOL_WRITE | confirm |
+| `pool.dataset.unlock [id, {"recursive": true, "datasets": [{"name", "passphrase"}]}]` | yes | DATASET_WRITE | typing the passphrase |
 | `sharing.smb.update`, `sharing.nfs.update [id, {...changed fields}]` | no | SHARING_SMB_WRITE, SHARING_NFS_WRITE | confirm |
 | `sharing.smb.create`, `sharing.nfs.create [{...}]` | no | SHARING_SMB_WRITE, SHARING_NFS_WRITE | confirm |
 | `sharing.smb.delete`, `sharing.nfs.delete [id]` | no | SHARING_SMB_WRITE, SHARING_NFS_WRITE | confirm + device auth |

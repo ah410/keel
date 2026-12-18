@@ -19,7 +19,7 @@ import websockets
 SECRET = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1eF3hJ5kL7nP9rS1uV3xY5zA7cE9gI1kM3o"
 KEY_ID = 7
 USER = "truenas_admin"
-ROLES = os.environ.get("ROLES", "READONLY_ADMIN,APPS_WRITE,ALERT_LIST_WRITE,SERVICE_WRITE,SNAPSHOT_WRITE,SNAPSHOT_DELETE,POOL_WRITE,SNAPSHOT_TASK_WRITE,REPLICATION_TASK_WRITE,SYSTEM_UPDATE_WRITE,VM_WRITE,SHARING_SMB_WRITE,SHARING_NFS_WRITE").split(",")
+ROLES = os.environ.get("ROLES", "READONLY_ADMIN,APPS_WRITE,ALERT_LIST_WRITE,SERVICE_WRITE,SNAPSHOT_WRITE,SNAPSHOT_DELETE,POOL_WRITE,DATASET_WRITE,SNAPSHOT_TASK_WRITE,REPLICATION_TASK_WRITE,SYSTEM_UPDATE_WRITE,VM_WRITE,SHARING_SMB_WRITE,SHARING_NFS_WRITE").split(",")
 # A simplified role table for privilege.roles: each *_WRITE includes its *_READ, and READONLY_ADMIN every *_READ.
 AREAS = ["ACCOUNT", "ALERT_LIST", "ALERT", "APPS", "CATALOG", "BOOT_ENV", "CLOUD_SYNC", "CONTAINER", "DATASET", "DISK",
          "NETWORK_INTERFACE", "POOL", "POOL_SCRUB", "REPLICATION_TASK", "REPORTING", "SERVICE", "SHARING_SMB", "SHARING_NFS",
@@ -128,7 +128,8 @@ SERVICES = [dict(id=i, service=s, enable=e, state=st, pids=[]) for i, (s, e, st)
 def prop(v, txt=None): return dict(parsed=v, rawvalue=str(v), value=txt or str(v), source="NONE")
 DATASETS = []
 for name, used, avail in [("tank", 19*TiB, 12*TiB), ("tank/media", 14*TiB, 12*TiB), ("tank/media/movies", 9*TiB, 12*TiB), ("tank/media/tv", 5*TiB, 12*TiB), ("tank/apps", 120*GiB, 12*TiB), ("tank/apps/immich", 800*GiB, 12*TiB), ("tank/backups", 4*TiB, 12*TiB), ("fast", 1*TiB, 200*GiB), ("fast/vms", 600*GiB, 200*GiB)]:
-    DATASETS.append(dict(id=name, name=name, type="FILESYSTEM", pool=name.split("/")[0], encrypted=name=="tank/backups", locked=False, key_loaded=True,
+    DATASETS.append(dict(id=name, name=name, type="FILESYSTEM", pool=name.split("/")[0], encrypted=name=="tank/backups", locked=name=="tank/backups", key_loaded=name!="tank/backups",
+        encryption_root=name if name=="tank/backups" else None,
         used=prop(used), available=prop(avail), usedbysnapshots=prop(used//20), compression=prop("LZ4", "LZ4"), compressratio=prop("1.32", "1.32x"),
         readonly=prop(False, "OFF"), deduplication=prop("OFF", "OFF"), recordsize=prop(131072, "128K"), mountpoint=f"/mnt/{name}"))
 
@@ -197,14 +198,14 @@ async def main_handler(ws):
     async def send(obj): await ws.send(json.dumps(obj))
     async def event(coll, msg, id_, fields): await send(dict(jsonrpc="2.0", method="collection_update", params=dict(msg=msg, collection=coll, id=id_, fields=fields)))
 
-    async def run_job(method, title, then=None, secs=3):
+    async def run_job(method, title, then=None, secs=3, result=None):
         job_id[0] += 1; jid = job_id[0]
         async def go():
             for pct in (10, 45, 80):
                 await asyncio.sleep(secs / 3)
                 if "core.get_jobs" in subs.values(): await event("core.get_jobs", "changed", jid, dict(id=jid, method=method, state="RUNNING", progress=dict(percent=pct, description=title)))
             if then: await then()
-            if "core.get_jobs" in subs.values(): await event("core.get_jobs", "changed", jid, dict(id=jid, method=method, state="SUCCESS", progress=dict(percent=100, description="done"), result=None))
+            if "core.get_jobs" in subs.values(): await event("core.get_jobs", "changed", jid, dict(id=jid, method=method, state="SUCCESS", progress=dict(percent=100, description="done"), result=result))
         asyncio.create_task(go())
         return jid
 
@@ -286,6 +287,14 @@ async def main_handler(ws):
                     if method == "app.upgrade": APPS[name]["upgrade_available"] = False; APPS[name]["human_version"] = "10.11.0_1.3.0"
                     if "app.query" in [v.split(":")[0] for v in subs.values()]: await event("app.query", "changed", name, dict(state=APPS[name]["state"], upgrade_available=APPS[name]["upgrade_available"], human_version=APPS[name]["human_version"]))
                 await ok(await run_job(method, f"{method} {name}", then)); continue
+            if method == "pool.dataset.unlock":
+                name = params[0]
+                # Like TrueNAS, a wrong passphrase still ends in SUCCESS, with the error in the result.
+                good = params[1]["datasets"][0]["passphrase"] == "correct horse"
+                async def then(name=name, good=good):
+                    for d in DATASETS:
+                        if good and d["encryption_root"] == name: d.update(locked=False, key_loaded=True)
+                await ok(await run_job(method, f"Unlocking {name}", then, result=dict(unlocked=[name] if good else [], failed={} if good else {name: dict(error="Invalid Key", skipped=[])}))); continue
             if method in ("service.control", "pool.scrub.scrub", "replication.run", "cloudsync.sync", "update.run", "vm.stop", "container.stop", "system.reboot", "system.shutdown"):
                 await ok(await run_job(method, method)); continue
             if method == "alert.dismiss" or method == "alert.restore":
