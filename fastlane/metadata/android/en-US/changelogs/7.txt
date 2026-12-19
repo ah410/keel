@@ -1,0 +1,1 @@
+Adds unlocking for encrypted datasets. Open a locked dataset in Storage, tap Unlock and enter its passphrase. Datasets inside it that use the same passphrase unlock too, and Keel doesn't save the passphrase. Your API key's privilege needs the DATASET_WRITE role. You can try it in the demo server with any passphrase of 8 characters or more.

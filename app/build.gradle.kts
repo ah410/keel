@@ -23,8 +23,8 @@ android {
         // API 30 is the floor for auth-bound Keystore keys that accept biometric OR device credential.
         minSdk = 30
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.2.1"
+        versionCode = 7
+        versionName = "1.3.0"
     }
 
     signingConfigs {
