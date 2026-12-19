@@ -252,7 +252,7 @@ class SessionManager(
         val DEMO_PROFILE = ServerProfile("keel-demo", 443, ConnectionMode.SECURE, CertTrust.CaVerified, "demo", 0)
         // Everything a phone key would sensibly have, minus power controls.
         val DEMO_ROLES = listOf(
-            "READONLY_ADMIN", "APPS_WRITE", "ALERT_LIST_WRITE", "SERVICE_WRITE", "SNAPSHOT_WRITE", "SNAPSHOT_DELETE", "POOL_WRITE",
+            "READONLY_ADMIN", "APPS_WRITE", "ALERT_LIST_WRITE", "SERVICE_WRITE", "SNAPSHOT_WRITE", "SNAPSHOT_DELETE", "POOL_WRITE", "DATASET_WRITE",
             "SNAPSHOT_TASK_WRITE", "REPLICATION_TASK_WRITE", "CLOUD_SYNC_WRITE", "SYSTEM_UPDATE_WRITE", "VM_WRITE", "CONTAINER_WRITE",
             "SHARING_SMB_WRITE", "SHARING_NFS_WRITE",
         )

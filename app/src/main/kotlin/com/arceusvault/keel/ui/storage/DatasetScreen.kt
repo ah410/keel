@@ -4,11 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -24,11 +28,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.arceusvault.keel.data.Actions
 import com.arceusvault.keel.data.Dataset
 import com.arceusvault.keel.data.Snapshot
 import com.arceusvault.keel.ui.LocalServer
+import com.arceusvault.keel.ui.components.Button
 import com.arceusvault.keel.ui.components.KeyValue
 import com.arceusvault.keel.ui.components.ListRow
 import com.arceusvault.keel.ui.components.LoadableContent
@@ -40,6 +48,7 @@ import com.arceusvault.keel.ui.components.formatAgo
 import com.arceusvault.keel.ui.components.formatBytes
 import com.arceusvault.keel.ui.components.rememberPolled
 import com.arceusvault.keel.ui.components.rememberRefresher
+import com.arceusvault.keel.ui.components.rememberRunning
 import com.arceusvault.keel.ui.theme.StatusColors
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -61,7 +70,10 @@ fun DatasetScreen(name: String, padding: PaddingValues) {
 
     LoadableContent(data) { d ->
         LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            d.dataset?.let { ds -> item { DatasetInfo(ds) } }
+            d.dataset?.let { ds ->
+                item { DatasetInfo(ds) }
+                if (ds.locked) item { LockedCard(ds, onUnlocked = refresher::refresh) }
+            }
             item {
                 TnCard(
                     title = "Snapshots",
@@ -114,6 +126,60 @@ private fun DatasetInfo(ds: Dataset) {
         if (ds.encrypted) KeyValue("Encryption", if (ds.locked) "locked" else "unlocked")
         ds.mountpoint?.let { KeyValue("Mount point", it, mono = true) }
     }
+}
+
+@Composable
+private fun LockedCard(ds: Dataset, onUnlocked: () -> Unit) {
+    val server = LocalServer.current
+    val actions = LocalActions.current
+    val target = ds.unlockTarget
+    val running = Actions.datasetUnlock(target, "").key in rememberRunning(server)
+    var asking by remember { mutableStateOf(false) }
+    TnCard(title = "Locked", subtitle = "Apps and shares can't use this data until it's unlocked") {
+        if (actions.can(Actions.datasetUnlock(target, ""))) {
+            Button({ asking = true }, Modifier.fillMaxWidth(), enabled = !running) { Text(if (running) "Unlocking..." else "Unlock") }
+        } else {
+            Text("This API key can't unlock datasets. Its privilege needs the DATASET_WRITE role.", style = MaterialTheme.typography.bodySmall, color = StatusColors.muted)
+        }
+    }
+    if (asking) UnlockDialog(target, onDismiss = { asking = false }, onUnlocked = onUnlocked)
+}
+
+@Composable
+private fun UnlockDialog(root: String, onDismiss: () -> Unit, onUnlocked: () -> Unit) {
+    val actions = LocalActions.current
+    // Plain remember, so the passphrase is never written to saved state.
+    var passphrase by remember { mutableStateOf("") }
+    var reveal by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Unlock $root") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    passphrase, { passphrase = it },
+                    label = { Text("Passphrase") },
+                    singleLine = true,
+                    visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, if (reveal) "Hide" else "Show") }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Also unlocks datasets inside it that use the same passphrase. Keel doesn't save it.",
+                    style = MaterialTheme.typography.bodySmall, color = StatusColors.muted,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = passphrase.isNotEmpty(), onClick = { onDismiss(); actions.launch(Actions.datasetUnlock(root, passphrase), onUnlocked) }) {
+                Text("Unlock")
+            }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

@@ -42,6 +42,7 @@ class DemoServer(source: JsonObject, private val scope: CoroutineScope) : RpcCha
     private var services = data.arr("services").map { it as JsonObject }
     private val smb = data.arr("smbShares").map { it as JsonObject }.toMutableList()
     private val nfs = data.arr("nfsShares").map { it as JsonObject }.toMutableList()
+    private var datasets = (static["pool.dataset.query"] as? JsonArray).orEmpty().map { it as JsonObject }
     private val jobs = mutableMapOf<Long, JsonObject>()
     private val subs = mutableMapOf<String, Job>()
     private val ids = AtomicLong(1)
@@ -73,6 +74,21 @@ class DemoServer(source: JsonObject, private val scope: CoroutineScope) : RpcCha
             val state = if (p.str(0) == "STOP") "STOPPED" else "RUNNING"
             services = services.map { if (it.str("service") == p.str(1)) it + ("state" to JsonPrimitive(state)) else it }
             services.find { it.str("service") == p.str(1) }?.let { emit("service.query", "changed", it["id"], it) }
+        }
+        "pool.dataset.query" -> JsonArray(datasets)
+        "pool.dataset.unlock" -> {
+            val root = p.str(0)
+            val given = ((p.getOrNull(1) as? JsonObject)?.get("datasets") as? JsonArray)?.getOrNull(0) as? JsonObject
+            // The demo takes any passphrase ZFS would allow, which is 8 characters or more.
+            val valid = given?.str("passphrase").orEmpty().length >= 8
+            runJob(method, buildJsonObject {
+                put("unlocked", buildJsonArray { if (valid) add(JsonPrimitive(root)) })
+                put("failed", buildJsonObject { if (!valid) put(root, buildJsonObject { put("error", "Invalid Key") }) })
+            }) {
+                if (valid) datasets = datasets.map {
+                    if (it.str("encryption_root") == root) it + ("locked" to JsonPrimitive(false)) + ("key_loaded" to JsonPrimitive(true)) else it
+                }
+            }
         }
         "zfs.resource.snapshot.query" -> {
             val paths = ((p.getOrNull(0) as? JsonObject)?.get("paths") as? JsonArray).orEmpty()
@@ -142,11 +158,12 @@ class DemoServer(source: JsonObject, private val scope: CoroutineScope) : RpcCha
         return rows[i]
     }
 
-    private fun runJob(method: String, effect: () -> Unit): JsonElement {
+    private fun runJob(method: String, result: JsonElement = JsonNull, effect: () -> Unit): JsonElement {
         val id = ids.getAndIncrement()
         fun job(state: String, pct: Int) = buildJsonObject {
             put("id", id); put("method", method); put("state", state)
             put("progress", buildJsonObject { put("percent", pct); put("description", if (state == "SUCCESS") "Done" else "Working") })
+            if (state == "SUCCESS") put("result", result)
         }
         jobs[id] = job("RUNNING", 0)
         scope.launch {

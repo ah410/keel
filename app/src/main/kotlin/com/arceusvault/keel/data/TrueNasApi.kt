@@ -332,8 +332,11 @@ class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTrack
     // ---- Writes ----
 
     /** Runs [action]; job methods are followed by the job tracker until they finish. */
-    suspend fun perform(action: Action): JsonElement? =
-        if (action.isJob) jobs.run(action.title, action.method, action.params) else rpc.call(action.method, action.params, timeoutMs = 120_000)
+    suspend fun perform(action: Action): JsonElement? {
+        val result = if (action.isJob) jobs.run(action.title, action.method, action.params) else rpc.call(action.method, action.params, timeoutMs = 120_000)
+        action.failureIn(result)?.let { throw ActionFailedException(it) }
+        return result
+    }
 
     // ---- Helpers ----
 
