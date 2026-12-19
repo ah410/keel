@@ -4,7 +4,7 @@
 <ul>
 <li>Live dashboard with CPU, memory, network and pool health</li>
 <li>Apps: live usage, start, stop, redeploy, upgrade with changelog, roll back, edit configuration, container logs</li>
-<li>Storage: pools, datasets, snapshots, scrubs, and snapshot, replication and cloud sync tasks</li>
+<li>Storage: pools, datasets, unlocking encrypted datasets, snapshots, scrubs, and snapshot, replication and cloud sync tasks</li>
 <li>Alerts with optional background notifications</li>
 <li>Services, updates, reporting graphs, boot environments, network and audit log</li>
 <li>VMs, LXC containers, SMB and NFS shares, users</li>
