@@ -129,14 +129,16 @@ def prop(v, txt=None): return dict(parsed=v, rawvalue=str(v), value=txt or str(v
 DATASETS = []
 for name, used, avail in [("tank", 19*TiB, 12*TiB), ("tank/media", 14*TiB, 12*TiB), ("tank/media/movies", 9*TiB, 12*TiB), ("tank/media/tv", 5*TiB, 12*TiB), ("tank/apps", 120*GiB, 12*TiB), ("tank/apps/immich", 800*GiB, 12*TiB), ("tank/backups", 4*TiB, 12*TiB), ("fast", 1*TiB, 200*GiB), ("fast/vms", 600*GiB, 200*GiB)]:
     DATASETS.append(dict(id=name, name=name, type="FILESYSTEM", pool=name.split("/")[0], encrypted=name=="tank/backups", locked=name=="tank/backups", key_loaded=name!="tank/backups",
-        encryption_root=name if name=="tank/backups" else None,
+        encryption_root=name if name=="tank/backups" else None, key_format=dict(parsed="passphrase", rawvalue="passphrase", value="PASSPHRASE", source="NONE") if name=="tank/backups" else dict(parsed="none", rawvalue="none", value=None, source="NONE"),
         used=prop(used), available=prop(avail), usedbysnapshots=prop(used//20), compression=prop("LZ4", "LZ4"), compressratio=prop("1.32", "1.32x"),
         readonly=prop(False, "OFF"), deduplication=prop("OFF", "OFF"), recordsize=prop(131072, "128K"), mountpoint=f"/mnt/{name}"))
 
 def query_datasets(params):
-    """Like the real server, only pool roots come back when children aren't asked for."""
+    """Like the real server: only pool roots without retrieve_children, and no encryption fields unless one is requested."""
     extra = params[1].get("extra", {}) if len(params) > 1 else {}
-    return DATASETS if extra.get("retrieve_children", True) else [d for d in DATASETS if "/" not in d["id"]]
+    props = extra.get("properties")
+    hidden = () if props is None or "keyformat" in props else ("encrypted", "locked", "key_loaded", "encryption_root", "key_format")
+    return [{k: v for k, v in d.items() if k not in hidden} for d in DATASETS if extra.get("retrieve_children", True) or "/" not in d["id"]]
 
 def snaps(ds):
     out = []
@@ -300,6 +302,12 @@ async def main_handler(ws):
                     for d in DATASETS:
                         if good and d["encryption_root"] == name: d.update(locked=False, key_loaded=True)
                 await ok(await run_job(method, f"Unlocking {name}", then, result=dict(unlocked=[name] if good else [], failed={} if good else {name: dict(error="Invalid Key", skipped=[])}))); continue
+            if method == "pool.dataset.lock":
+                name = params[0]
+                async def then(name=name):
+                    for d in DATASETS:
+                        if d["encryption_root"] == name: d.update(locked=True, key_loaded=False)
+                await ok(await run_job(method, f"Locking {name}", then, result=True)); continue
             if method in ("service.control", "pool.scrub.scrub", "replication.run", "cloudsync.sync", "update.run", "vm.stop", "container.stop", "system.reboot", "system.shutdown"):
                 await ok(await run_job(method, method)); continue
             if method == "alert.dismiss" or method == "alert.restore":

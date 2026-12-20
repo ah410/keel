@@ -42,6 +42,7 @@ import com.arceusvault.keel.ui.components.ListRow
 import com.arceusvault.keel.ui.components.LoadableContent
 import com.arceusvault.keel.ui.components.LocalActions
 import com.arceusvault.keel.ui.components.Meter
+import com.arceusvault.keel.ui.components.OutlinedButton
 import com.arceusvault.keel.ui.components.Pill
 import com.arceusvault.keel.ui.components.TnCard
 import com.arceusvault.keel.ui.components.formatAgo
@@ -73,6 +74,7 @@ fun DatasetScreen(name: String, padding: PaddingValues) {
             d.dataset?.let { ds ->
                 item { DatasetInfo(ds) }
                 if (ds.locked) item { LockedCard(ds, onUnlocked = refresher::refresh) }
+                if (ds.canLock && actions.can(Actions.datasetLock(ds.lockTarget))) item { UnlockedCard(ds, onLocked = refresher::refresh) }
             }
             item {
                 TnCard(
@@ -132,7 +134,7 @@ private fun DatasetInfo(ds: Dataset) {
 private fun LockedCard(ds: Dataset, onUnlocked: () -> Unit) {
     val server = LocalServer.current
     val actions = LocalActions.current
-    val target = ds.unlockTarget
+    val target = ds.lockTarget
     val running = Actions.datasetUnlock(target, "").key in rememberRunning(server)
     var asking by remember { mutableStateOf(false) }
     TnCard(title = "Locked", subtitle = "Apps and shares can't use this data until it's unlocked") {
@@ -143,6 +145,16 @@ private fun LockedCard(ds: Dataset, onUnlocked: () -> Unit) {
         }
     }
     if (asking) UnlockDialog(target, onDismiss = { asking = false }, onUnlocked = onUnlocked)
+}
+
+@Composable
+private fun UnlockedCard(ds: Dataset, onLocked: () -> Unit) {
+    val actions = LocalActions.current
+    val lock = Actions.datasetLock(ds.lockTarget)
+    val running = lock.key in rememberRunning(LocalServer.current)
+    TnCard(title = "Unlocked", subtitle = "Stays unlocked until you lock it or the server restarts") {
+        OutlinedButton({ actions.launch(lock, onLocked) }, Modifier.fillMaxWidth(), enabled = !running) { Text(if (running) "Locking..." else "Lock") }
+    }
 }
 
 @Composable

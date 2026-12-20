@@ -47,9 +47,26 @@ class DatasetUnlockTest {
     }
 
     @Test
-    fun `a child is unlocked through its encryption root`() {
-        assertEquals("tank/private", Dataset("tank/private/photos", encryptionRoot = "tank/private").unlockTarget)
-        assertEquals("tank/private", Dataset("tank/private").unlockTarget)
+    fun `a child is locked and unlocked through its encryption root`() {
+        assertEquals("tank/private", Dataset("tank/private/photos", encryptionRoot = "tank/private").lockTarget)
+        assertEquals("tank/private", Dataset("tank/private").lockTarget)
+    }
+
+    @Test
+    fun `only unlocked datasets with a passphrase can be locked`() {
+        val ds = Dataset("tank/private", encrypted = true, keyFormat = ZfsProp(value = "PASSPHRASE"))
+        assertTrue(ds.canLock)
+        assertFalse(ds.copy(locked = true).canLock)
+        assertFalse(ds.copy(keyFormat = ZfsProp(value = "HEX")).canLock)
+        assertFalse(Dataset("tank/media", keyFormat = ZfsProp(rawvalue = "none")).canLock)
+    }
+
+    @Test
+    fun `locking asks first and needs the dataset role`() {
+        val lock = Actions.datasetLock("tank/private")
+        assertEquals("""["tank/private"]""", lock.params.toString())
+        assertEquals(Tier.DISRUPTIVE, lock.tier)
+        assertEquals(listOf("DATASET_WRITE"), lock.roles)
     }
 
     @Test
@@ -66,7 +83,7 @@ class DatasetUnlockTest {
     }
 
     @Test
-    fun `demo dataset stays locked on a bad passphrase and unlocks on a good one`() = runTest {
+    fun `demo dataset stays locked on a bad passphrase and unlocks on a good one, then locks again`() = runTest {
         val server = DemoServer.load(File("src/main/assets/demo/server.json").readText(), backgroundScope)
         val api = TrueNasApi(server, json, JobTracker(server, backgroundScope))
         suspend fun locked() = api.datasets().single { it.name == "tank/backups" }.locked
@@ -78,5 +95,11 @@ class DatasetUnlockTest {
 
         assertNull(tryUnlock(api, "correct horse"))
         assertFalse(locked())
+        assertTrue(api.datasets().single { it.name == "tank/backups" }.canLock)
+
+        val lock = backgroundScope.async { api.perform(Actions.datasetLock("tank/backups")) }
+        advanceTimeBy(10_000)
+        lock.await()
+        assertTrue(locked())
     }
 }

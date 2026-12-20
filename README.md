@@ -65,7 +65,7 @@ key can do.
 
 The dashboard shows live CPU, memory, network and pool health. Apps get a list with live usage,
 start, stop, redeploy, upgrade with a version picker and changelog, rollback, configuration editing
-and live container logs. Storage covers pools, datasets (including unlocking encrypted ones), snapshots (create, delete, roll back),
+and live container logs. Storage covers pools, datasets (including locking and unlocking encrypted ones), snapshots (create, delete, roll back),
 scrubs, and running snapshot, replication and cloud sync tasks. Alerts can be dismissed and
 restored, and optional background notifications use a separate read-only key. The System tab has
 services, updates, reboot and shutdown, reporting graphs, boot environments, network and the audit
