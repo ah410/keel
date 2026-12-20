@@ -29,6 +29,7 @@ data class Dataset(
     val locked: Boolean = false,
     @SerialName("key_loaded") val keyLoaded: Boolean? = null,
     @SerialName("encryption_root") val encryptionRoot: String? = null,
+    @SerialName("key_format") val keyFormat: ZfsProp? = null,
     val used: ZfsProp? = null,
     val available: ZfsProp? = null,
     val usedbysnapshots: ZfsProp? = null,
@@ -44,8 +45,10 @@ data class Dataset(
 ) {
     val depth: Int get() = name.count { it == '/' }
     val shortName: String get() = name.substringAfterLast('/')
-    /** The dataset whose passphrase unlocks this one. */
-    val unlockTarget: String get() = encryptionRoot ?: name
+    /** The dataset that holds this one's passphrase. Locking and unlocking only work on that one. */
+    val lockTarget: String get() = encryptionRoot ?: name
+    /** The server only locks datasets that use a passphrase, not a key file. */
+    val canLock: Boolean get() = encrypted && !locked && keyFormat?.text.equals("PASSPHRASE", ignoreCase = true)
     val parent: String? get() = name.substringBeforeLast('/', "").ifEmpty { null }
 }
 

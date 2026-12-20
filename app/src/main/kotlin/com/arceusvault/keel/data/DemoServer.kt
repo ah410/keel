@@ -75,11 +75,7 @@ class DemoServer(source: JsonObject, private val scope: CoroutineScope) : RpcCha
             services = services.map { if (it.str("service") == p.str(1)) it + ("state" to JsonPrimitive(state)) else it }
             services.find { it.str("service") == p.str(1) }?.let { emit("service.query", "changed", it["id"], it) }
         }
-        "pool.dataset.query" -> {
-            // Like the real server, only pool roots come back when children aren't asked for.
-            val children = ((p.getOrNull(1) as? JsonObject)?.get("extra") as? JsonObject)?.get("retrieve_children")
-            JsonArray(if (children == JsonPrimitive(false)) datasets.filter { '/' !in it.str("id") } else datasets)
-        }
+        "pool.dataset.query" -> datasetQuery(p)
         "pool.dataset.unlock" -> {
             val root = p.str(0)
             val given = ((p.getOrNull(1) as? JsonObject)?.get("datasets") as? JsonArray)?.getOrNull(0) as? JsonObject
@@ -89,11 +85,10 @@ class DemoServer(source: JsonObject, private val scope: CoroutineScope) : RpcCha
                 put("unlocked", buildJsonArray { if (valid) add(JsonPrimitive(root)) })
                 put("failed", buildJsonObject { if (!valid) put(root, buildJsonObject { put("error", "Invalid Key") }) })
             }) {
-                if (valid) datasets = datasets.map {
-                    if (it.str("encryption_root") == root) it + ("locked" to JsonPrimitive(false)) + ("key_loaded" to JsonPrimitive(true)) else it
-                }
+                if (valid) setLocked(root, false)
             }
         }
+        "pool.dataset.lock" -> runJob(method, JsonPrimitive(true)) { setLocked(p.str(0), true) }
         "zfs.resource.snapshot.query" -> {
             val paths = ((p.getOrNull(0) as? JsonObject)?.get("paths") as? JsonArray).orEmpty()
             val ds = (paths.firstOrNull() as? JsonPrimitive)?.contentOrNull ?: "tank"
@@ -160,6 +155,27 @@ class DemoServer(source: JsonObject, private val scope: CoroutineScope) : RpcCha
         if (method.endsWith(".delete")) { rows.removeAt(i); return JsonPrimitive(true) }
         rows[i] = JsonObject(rows[i] + (p[1] as JsonObject))
         return rows[i]
+    }
+
+    /**
+     * Copies two habits of the real server: only pool roots come back when children aren't asked for,
+     * and the encryption fields are missing unless an encryption property is requested.
+     */
+    private fun datasetQuery(p: JsonArray): JsonArray {
+        val extra = (p.getOrNull(1) as? JsonObject)?.get("extra") as? JsonObject
+        val properties = (extra?.get("properties") as? JsonArray)?.map { (it as JsonPrimitive).content }
+        val roots = extra?.get("retrieve_children") == JsonPrimitive(false)
+        val encryption = properties == null || "keyformat" in properties
+        return JsonArray(
+            datasets.filter { !roots || '/' !in it.str("id") }
+                .map { if (encryption) it else JsonObject(it - ENCRYPTION_FIELDS) },
+        )
+    }
+
+    private fun setLocked(root: String, locked: Boolean) {
+        datasets = datasets.map {
+            if (it.str("encryption_root") == root) it + ("locked" to JsonPrimitive(locked)) + ("key_loaded" to JsonPrimitive(!locked)) else it
+        }
     }
 
     private fun runJob(method: String, result: JsonElement = JsonNull, effect: () -> Unit): JsonElement {
@@ -291,6 +307,8 @@ class DemoServer(source: JsonObject, private val scope: CoroutineScope) : RpcCha
         }
     }
 }
+
+private val ENCRYPTION_FIELDS = setOf("encrypted", "locked", "key_loaded", "encryption_root", "key_format")
 
 private fun JsonObject.obj(k: String) = this[k] as? JsonObject ?: JsonObject(emptyMap())
 private fun JsonObject.arr(k: String) = this[k] as? JsonArray ?: JsonArray(emptyList())

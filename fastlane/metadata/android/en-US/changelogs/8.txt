@@ -1,1 +1,1 @@
-Fixes the dataset list, which only showed the top dataset of each pool. Datasets inside a pool are listed again in Storage, so you can open them, see their snapshots, and unlock encrypted ones.
+Adds locking for encrypted datasets, next to unlocking, for datasets that use a passphrase. Also fixes two bugs in Storage: the dataset list only showed the top dataset of each pool, and encrypted datasets weren't recognized on real servers, so the Unlock button from 1.3.0 never appeared. Your API key's privilege needs the DATASET_WRITE role.

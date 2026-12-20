@@ -242,6 +242,14 @@ object Actions {
         }
     }
 
+    /** [root] is the encryption root; everything inside it is locked too. */
+    fun datasetLock(root: String) = Action(
+        "Lock $root", "pool.dataset.lock", params { add(root) }, listOf("DATASET_WRITE"), Tier.DISRUPTIVE, isJob = true,
+        explanation = "Locks $root and every dataset inside it. You'll need the passphrase to unlock it.\n\n" +
+            "Apps using this data are stopped, and you have to start them again yourself after unlocking. Shares are unavailable until then.",
+        confirmLabel = "Lock", done = "$root locked",
+    )
+
     fun shareSmbEnabled(id: Long, name: String, enabled: Boolean) = Action(
         "${if (enabled) "Enable" else "Disable"} $name", "sharing.smb.update",
         params { add(id); addJsonObject { put("enabled", enabled) } },

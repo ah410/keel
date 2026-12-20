@@ -134,7 +134,8 @@ class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTrack
                     // With false, the server only returns pool roots.
                     put("retrieve_children", true)
                     put("retrieve_user_props", false)
-                    putJsonArray("properties") { DATASET_PROPS.forEach { add(it) } }
+                    // Without an encryption property here, the server leaves out encrypted, locked and the rest.
+                    putJsonArray("properties") { (DATASET_PROPS + "keyformat").forEach { add(it) } }
                 }
                 // Leaves out "children", which would repeat every nested dataset inside its parents.
                 putJsonArray("select") { (DATASET_FIELDS + DATASET_PROPS).forEach { add(it) } }
@@ -360,7 +361,7 @@ class TrueNasApi(val rpc: RpcChannel, private val json: Json, val jobs: JobTrack
     ): T = json.decodeFromJsonElement(de, rpc.call(method, params, timeoutMs))
 
     companion object {
-        private val DATASET_FIELDS = listOf("id", "name", "type", "pool", "encrypted", "locked", "key_loaded", "encryption_root")
+        private val DATASET_FIELDS = listOf("id", "name", "type", "pool", "encrypted", "locked", "key_loaded", "encryption_root", "key_format")
         private val DATASET_PROPS = listOf(
             "used", "available", "usedbysnapshots", "quota", "refquota", "compression", "compressratio",
             "readonly", "deduplication", "recordsize", "mountpoint", "volsize",

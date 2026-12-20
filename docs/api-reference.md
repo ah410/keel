@@ -125,7 +125,7 @@ call fails, only the granted roles count, which hides actions rather than offeri
 | `pool.query` | none | POOL_READ | status, healthy, size/allocated/free, topology, scan |
 | `disk.query` | `[[], {"extra": {"pools": true}}]` | DISK_READ | |
 | `disk.temperatures` | `[["sda", ...]]` | DISK_READ | name to Celsius; cached server-side 5 minutes |
-| `pool.dataset.query` | `[[], {"extra": {"flat": true, "retrieve_children": true, "retrieve_user_props": false, "properties": [...]}, "select": [...]}]` | DATASET_READ | properties come as `{parsed, rawvalue, value, source}`; `retrieve_children: false` returns only pool roots, and `select` leaves out the repeated `children` |
+| `pool.dataset.query` | `[[], {"extra": {"flat": true, "retrieve_children": true, "retrieve_user_props": false, "properties": [...]}, "select": [...]}]` | DATASET_READ | properties come as `{parsed, rawvalue, value, source}`; `encrypted`, `locked`, `key_loaded` and `encryption_root` are missing unless `properties` has an encryption property such as `keyformat`; `retrieve_children: false` returns only pool roots, and `select` leaves out the repeated `children` |
 | `zfs.resource.snapshot.query` | `[{"paths": [ds], "properties": ["used", "referenced", "creation"], "get_holds": true}]` | SNAPSHOT_READ | 26.0 API; properties come as `{raw, value, source}`, creation in epoch seconds |
 | `pool.snapshottask.query`, `pool.scrub.query` | none | SNAPSHOT_TASK_READ, POOL_SCRUB_READ | task `state` is `{state, datetime, error}` |
 | `replication.query` | select only | REPLICATION_TASK_READ | full rows include SSH credentials |
@@ -156,6 +156,7 @@ Every write the app can make is defined in `data/Actions.kt` with its role and c
 | `replication.run [id]`, `cloudsync.sync [id, {"dry_run": false}]` | yes | REPLICATION_TASK_WRITE, CLOUD_SYNC_WRITE | confirm |
 | `pool.scrub.scrub [pool, "START"/"STOP"]` | yes | POOL_WRITE | confirm |
 | `pool.dataset.unlock [id, {"recursive": true, "datasets": [{"name", "passphrase"}]}]` | yes | DATASET_WRITE | typing the passphrase |
+| `pool.dataset.lock [id]` | yes | DATASET_WRITE | confirm; encryption roots with a passphrase only, and it stops apps that use the data without restarting them on unlock |
 | `sharing.smb.update`, `sharing.nfs.update [id, {...changed fields}]` | no | SHARING_SMB_WRITE, SHARING_NFS_WRITE | confirm |
 | `sharing.smb.create`, `sharing.nfs.create [{...}]` | no | SHARING_SMB_WRITE, SHARING_NFS_WRITE | confirm |
 | `sharing.smb.delete`, `sharing.nfs.delete [id]` | no | SHARING_SMB_WRITE, SHARING_NFS_WRITE | confirm + device auth |
