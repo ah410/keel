@@ -133,6 +133,11 @@ for name, used, avail in [("tank", 19*TiB, 12*TiB), ("tank/media", 14*TiB, 12*Ti
         used=prop(used), available=prop(avail), usedbysnapshots=prop(used//20), compression=prop("LZ4", "LZ4"), compressratio=prop("1.32", "1.32x"),
         readonly=prop(False, "OFF"), deduplication=prop("OFF", "OFF"), recordsize=prop(131072, "128K"), mountpoint=f"/mnt/{name}"))
 
+def query_datasets(params):
+    """Like the real server, only pool roots come back when children aren't asked for."""
+    extra = params[1].get("extra", {}) if len(params) > 1 else {}
+    return DATASETS if extra.get("retrieve_children", True) else [d for d in DATASETS if "/" not in d["id"]]
+
 def snaps(ds):
     out = []
     for i in range(8):
@@ -160,7 +165,7 @@ def responses(params):
       "app.upgrade_summary": lambda: dict(latest_version="1.3.0", latest_human_version="10.11.0_1.3.0", upgrade_version="1.3.0", upgrade_human_version="10.11.0_1.3.0",
           available_versions_for_upgrade=[dict(version="1.3.0", human_version="10.11.0_1.3.0", changelog="<p>Jellyfin 10.11.0 with library performance improvements.</p>")]),
       "app.rollback_versions": lambda: ["1.1.9", "1.1.8"],
-      "pool.dataset.query": lambda: DATASETS, "zfs.resource.snapshot.query": lambda: snaps(params[0]["paths"][0] if params[0]["paths"] else "tank"),
+      "pool.dataset.query": lambda: query_datasets(params), "zfs.resource.snapshot.query": lambda: snaps(params[0]["paths"][0] if params[0]["paths"] else "tank"),
       "pool.snapshottask.query": lambda: [dict(id=1, dataset="tank/media", recursive=True, lifetime_value=2, lifetime_unit="WEEK", enabled=True, naming_schema="auto-%Y-%m-%d_%H-%M",
             schedule=dict(minute="0", hour="0", dom="*", month="*", dow="*"), state=dict(state="FINISHED", datetime={"$date": int((now-3600*2)*1000)}))],
       "replication.query": lambda: [dict(id=1, name="tank/media to backup box", direction="PUSH", transport="SSH", source_datasets=["tank/media"], target_dataset="backup/media", enabled=True, auto=True,

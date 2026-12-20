@@ -52,6 +52,13 @@ class DatasetUnlockTest {
         assertEquals("tank/private", Dataset("tank/private").unlockTarget)
     }
 
+    @Test
+    fun `the dataset list includes nested datasets`() = runTest {
+        val server = DemoServer.load(File("src/main/assets/demo/server.json").readText(), backgroundScope)
+        val names = TrueNasApi(server, json, JobTracker(server, backgroundScope)).datasets().map { it.name }
+        assertTrue("got $names", names.containsAll(listOf("tank", "tank/media", "tank/media/movies", "tank/backups")))
+    }
+
     private suspend fun TestScope.tryUnlock(api: TrueNasApi, passphrase: String): Throwable? {
         val run = backgroundScope.async { runCatching { api.perform(Actions.datasetUnlock("tank/backups", passphrase)) } }
         advanceTimeBy(10_000)
