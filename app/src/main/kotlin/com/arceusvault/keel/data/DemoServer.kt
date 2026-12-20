@@ -75,7 +75,11 @@ class DemoServer(source: JsonObject, private val scope: CoroutineScope) : RpcCha
             services = services.map { if (it.str("service") == p.str(1)) it + ("state" to JsonPrimitive(state)) else it }
             services.find { it.str("service") == p.str(1) }?.let { emit("service.query", "changed", it["id"], it) }
         }
-        "pool.dataset.query" -> JsonArray(datasets)
+        "pool.dataset.query" -> {
+            // Like the real server, only pool roots come back when children aren't asked for.
+            val children = ((p.getOrNull(1) as? JsonObject)?.get("extra") as? JsonObject)?.get("retrieve_children")
+            JsonArray(if (children == JsonPrimitive(false)) datasets.filter { '/' !in it.str("id") } else datasets)
+        }
         "pool.dataset.unlock" -> {
             val root = p.str(0)
             val given = ((p.getOrNull(1) as? JsonObject)?.get("datasets") as? JsonArray)?.getOrNull(0) as? JsonObject

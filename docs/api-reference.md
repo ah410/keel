@@ -125,7 +125,7 @@ call fails, only the granted roles count, which hides actions rather than offeri
 | `pool.query` | none | POOL_READ | status, healthy, size/allocated/free, topology, scan |
 | `disk.query` | `[[], {"extra": {"pools": true}}]` | DISK_READ | |
 | `disk.temperatures` | `[["sda", ...]]` | DISK_READ | name to Celsius; cached server-side 5 minutes |
-| `pool.dataset.query` | `[[], {"extra": {"flat": true, "retrieve_children": false, "retrieve_user_props": false, "properties": [...]}}]` | DATASET_READ | properties come as `{parsed, rawvalue, value, source}` |
+| `pool.dataset.query` | `[[], {"extra": {"flat": true, "retrieve_children": true, "retrieve_user_props": false, "properties": [...]}, "select": [...]}]` | DATASET_READ | properties come as `{parsed, rawvalue, value, source}`; `retrieve_children: false` returns only pool roots, and `select` leaves out the repeated `children` |
 | `zfs.resource.snapshot.query` | `[{"paths": [ds], "properties": ["used", "referenced", "creation"], "get_holds": true}]` | SNAPSHOT_READ | 26.0 API; properties come as `{raw, value, source}`, creation in epoch seconds |
 | `pool.snapshottask.query`, `pool.scrub.query` | none | SNAPSHOT_TASK_READ, POOL_SCRUB_READ | task `state` is `{state, datetime, error}` |
 | `replication.query` | select only | REPLICATION_TASK_READ | full rows include SSH credentials |
