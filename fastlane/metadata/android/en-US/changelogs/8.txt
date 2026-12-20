@@ -1,0 +1,1 @@
+Fixes the dataset list, which only showed the top dataset of each pool. Datasets inside a pool are listed again in Storage, so you can open them, see their snapshots, and unlock encrypted ones.
