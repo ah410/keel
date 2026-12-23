@@ -182,6 +182,26 @@ class ConnectorTest {
     }
 
     @Test
+    fun `25_10 whose mechanism query fails before login falls back to the plain key`() = runBlocking {
+        // Real 25.10.x: mechanism_choices reads credentials that don't exist yet, and the SCRAM model is unknown.
+        val rpc = FakeRpc { method, params ->
+            when (method) {
+                "auth.mechanism_choices" -> throw RpcException(14, "EFAULT", "'NoneType' object has no attribute 'may_create_auth_token'")
+                "auth.login_ex" -> when (params.loginData().str("mechanism")) {
+                    "API_KEY_PLAIN" -> buildJsonObject { put("response_type", "SUCCESS") }
+                    else -> throw RpcException(22, "EINVAL", "[EINVAL] login_data.AuthApiKeyPlain.mechanism: Input should be 'API_KEY_PLAIN'")
+                }
+                "system.version_short" -> JsonPrimitive("25.10.8")
+                else -> error("unexpected $method")
+            }
+        }
+        val auth = connector.authenticate(rpc, "truenas_admin", 7, KeyMaterial.Plain(key))
+        assertEquals(listOf("SCRAM", "API_KEY_PLAIN"), rpc.loginMechanisms())
+        assertEquals(ApiLevel.V25_10, auth.level)
+        assertEquals(key, (auth.secret as StoredSecret.Plain).key)
+    }
+
+    @Test
     fun `failed mechanism query is an empty set`() = runBlocking {
         assertEquals(emptySet<String>(), connector.mechanisms(FakeRpc { _, _ -> throw RpcException(22, "EINVAL", "nope") }))
     }

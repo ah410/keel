@@ -23,6 +23,7 @@ private val capabilities = listOf(
     "Start, stop, configure and upgrade apps" to listOf("APPS_WRITE"),
     "Dismiss alerts" to listOf("ALERT_LIST_WRITE"),
     "Control services" to listOf("SERVICE_WRITE"),
+    "Lock and unlock encrypted datasets" to listOf("DATASET_WRITE"),
     "Create and roll back snapshots" to listOf("SNAPSHOT_WRITE"),
     "Delete snapshots" to listOf("SNAPSHOT_DELETE"),
     "Run snapshot tasks" to listOf("SNAPSHOT_TASK_WRITE"),

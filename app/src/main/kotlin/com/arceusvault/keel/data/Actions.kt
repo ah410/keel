@@ -2,10 +2,14 @@ package com.arceusvault.keel.data
 
 import com.arceusvault.keel.data.TrueNasApi.Companion.params
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** How much confirmation an action needs, scaled to the damage it can do. */
 enum class Tier {
@@ -32,12 +36,20 @@ data class Action(
     /** For [Tier.CRITICAL]: the text the user has to type. */
     val typeToConfirm: String? = null,
     val done: String = "Done",
+    /** True when [params] hold a secret, which must stay out of [key] and [toString]. */
+    val secret: Boolean = false,
+    /** Finds an error in the result of a call that succeeded, for methods that report problems there. */
+    val failureIn: (JsonElement?) -> String? = { null },
 ) {
     fun allowedFor(roles: Roles) = roles.any(*this.roles.toTypedArray())
 
     /** Identifies this exact call, so the same button can't fire it twice while it runs. */
-    val key: String get() = "$method $params"
+    val key: String get() = if (secret) "$method $title" else "$method $params"
+
+    override fun toString() = "Action($key)"
 }
+
+class ActionFailedException(message: String) : Exception(message)
 
 /** Every write the app can make, in one place so the role and tier of each is easy to audit. */
 object Actions {
@@ -200,6 +212,42 @@ object Actions {
     fun scrubStop(pool: String) = Action(
         "Stop scrub", "pool.scrub.scrub", params { add(pool); add("STOP") }, listOf("POOL_WRITE"),
         Tier.DISRUPTIVE, isJob = true, confirmLabel = "Stop scrub", done = "Scrub stopped",
+    )
+
+    /** [root] is the encryption root; children that share its passphrase unlock with it. */
+    fun datasetUnlock(root: String, passphrase: String) = Action(
+        "Unlock $root", "pool.dataset.unlock",
+        params {
+            add(root)
+            addJsonObject {
+                put("recursive", true)
+                putJsonArray("datasets") { addJsonObject { put("name", root); put("passphrase", passphrase) } }
+            }
+        },
+        listOf("DATASET_WRITE"), Tier.BENIGN, isJob = true, done = "$root unlocked",
+        secret = true, failureIn = { unlockFailure(root, it) },
+    )
+
+    // The job succeeds even when the passphrase is wrong; the result says what was unlocked.
+    private fun unlockFailure(root: String, result: JsonElement?): String? {
+        val o = result as? JsonObject ?: return "the server didn't say whether it worked"
+        val unlocked = (o["unlocked"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        if (root in unlocked) return null
+        val failed = (o["failed"] as? JsonObject)?.get(root)
+        val reason = ((failed as? JsonObject)?.get("error") ?: failed) as? JsonPrimitive
+        return when (val text = reason?.contentOrNull) {
+            null -> "the dataset is still locked"
+            "Invalid Key" -> "wrong passphrase"
+            else -> text
+        }
+    }
+
+    /** [root] is the encryption root; everything inside it is locked too. */
+    fun datasetLock(root: String) = Action(
+        "Lock $root", "pool.dataset.lock", params { add(root) }, listOf("DATASET_WRITE"), Tier.DISRUPTIVE, isJob = true,
+        explanation = "Locks $root and every dataset inside it. You'll need the passphrase to unlock it.\n\n" +
+            "Apps using this data are stopped, and you have to start them again yourself after unlocking. Shares are unavailable until then.",
+        confirmLabel = "Lock", done = "$root locked",
     )
 
     fun shareSmbEnabled(id: Long, name: String, enabled: Boolean) = Action(
